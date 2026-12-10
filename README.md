@@ -29,6 +29,26 @@ window. CometBFT v1 databases using the ordered `v2` key layout are refused.
 
 Prune4 checks the node state and retained references before deletion. A failure during pruning can leave a partially pruned database. Keep a recovery copy until the node has resumed syncing.
 
+## Upgrade an existing Silk Nodes prune3 producer
+
+Run this as the node owner on Linux x86-64 with glibc 2.34 or newer. The [release](https://github.com/Silk-Nodes/cosmprund/releases/tag/epix-prune4-v1) includes the tested executable, its license and dependency notices, and the [installer](scripts/install-silk-prune4.sh). The installer checks the stock publisher and binary hashes, takes the snapshot lock, and saves the previous publisher and checksum file. It leaves the existing prune3 binary in place. It does not run a prune, restart services or edit cron.
+
+```bash
+(
+  set -eu
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  cd "$dir"
+  curl -fLsS --retry 3 --proto '=https' --proto-redir '=https' -o prune4.tgz \
+    https://github.com/Silk-Nodes/cosmprund/releases/download/epix-prune4-v1/cosmprund-epix-prune4-linux-amd64.tar.gz
+  echo '8ed82b5147552f8775cb713e1e6785a2397544251693e6d969c80d8474a67a41  prune4.tgz' | sha256sum -c -
+  tar -xzf prune4.tgz
+  bash epix-prune4/install-silk-prune4.sh
+)
+```
+
+The next scheduled snapshot uses prune4. If the publisher has local changes, the installer stops before switching binaries. Keep the existing service guard in place.
+
 ## Build the Silk Nodes version
 
 ```bash

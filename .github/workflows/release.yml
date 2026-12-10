@@ -5,6 +5,8 @@ on:
     # Create releases only on tags
     tags:
       - "*"
+      # Silk Nodes publishes the verified Epix binary separately.
+      - "!epix-prune4-*"
 
 jobs:
   build:

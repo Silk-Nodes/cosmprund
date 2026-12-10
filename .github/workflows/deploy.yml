@@ -3,7 +3,8 @@ name: ci
 on:
   push:
     branches: ['main', 'master']
-    tags: ['*']
+    # Silk Nodes publishes the verified Epix binary separately.
+    tags: ['*', '!epix-prune4-*']
 
 env:
   REGISTRY: ghcr.io
