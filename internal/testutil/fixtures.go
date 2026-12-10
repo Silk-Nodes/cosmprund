@@ -1,5 +1,5 @@
 // Package testutil builds small on-disk node databases for tests.
-package testutil
+package testutil // Modified by Silk Nodes for realistic CometBFT pruning fixtures.
 
 import (
 	"encoding/binary"

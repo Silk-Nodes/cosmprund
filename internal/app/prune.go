@@ -1,5 +1,5 @@
 // Package app prunes historical versions from a Cosmos SDK application database.
-package app
+package app // Modified by Silk Nodes for SDK CommitInfo cleanup after IAVL pruning.
 
 import (
 	"context"

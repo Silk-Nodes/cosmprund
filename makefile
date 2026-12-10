@@ -8,6 +8,12 @@ BUILD_FLAGS := -mod=readonly -trimpath -ldflags '$(LD_FLAGS)'
 
 all: build
 
+# Silk Nodes modification to reproduce the verified Linux AMD64 prune4 build.
+prune4:
+	CGO_ENABLED=1 GOOS=linux GOARCH=amd64 GOAMD64=v1 go build -mod=readonly -trimpath -buildvcs=false \
+		-ldflags '-X github.com/01builders/cosmprund/v2/cmd.Version=8f6e42a-epix-prune4 -X github.com/01builders/cosmprund/v2/cmd.Commit=8f6e42af6cbfc9edb858ec92400a72ddaec8d5f6' \
+		-o build/cosmprund-epix-prune4 .
+
 build:
 	@echo "Building cosmprund"
 	@go build $(BUILD_FLAGS) -o build/cosmprund .
@@ -32,4 +38,4 @@ vulncheck:
 clean:
 	rm -rf build
 
-.PHONY: all build install build-rocksdb test lint vulncheck clean
+.PHONY: all build prune4 install build-rocksdb test lint vulncheck clean

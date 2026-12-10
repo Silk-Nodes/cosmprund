@@ -1,6 +1,6 @@
 // Package cometbft prunes blocks and consensus state from CometBFT (or
 // Tendermint) databases.
-package cometbft
+package cometbft // Modified by Silk Nodes for optional preservation of consensus history.
 
 import (
 	"errors"

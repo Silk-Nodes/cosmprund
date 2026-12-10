@@ -1,4 +1,4 @@
-package cmd
+package cmd // Modified by Silk Nodes for consensus pruning coverage.
 
 import (
 	"context"

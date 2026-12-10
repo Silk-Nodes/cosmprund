@@ -1,4 +1,6 @@
-# cosmprund
+# Silk Nodes cosmprund · Epix prune4
+
+This fork of [01builders/cosmprund](https://github.com/01builders/cosmprund/tree/8f6e42af6cbfc9edb858ec92400a72ddaec8d5f6) adds SDK CommitInfo cleanup and opt-in history pruning for Epix. The changes are on the `epix-prune4` branch. The original Go module path is retained so the tested binary can be reproduced from this checkout.
 
 cosmprund prunes a stopped Cosmos SDK / CometBFT node down to its most recent
 blocks and application state versions, so you can reclaim disk space without
@@ -25,28 +27,43 @@ are refused with a clear error; use cosmprund v1.x for those chains. On chains
 upgraded from v0.47, legacy versions are removed once they fall outside the keep
 window. CometBFT v1 databases using the ordered `v2` key layout are refused.
 
-Every database and store is validated before anything is deleted, so an
-unsupported store aborts the run without modifying the node.
+Prune4 checks the node state and retained references before deletion. A failure during pruning can leave a partially pruned database. Keep a recovery copy until the node has resumed syncing.
 
-## Install
-
-```bash
-go install github.com/01builders/cosmprund/v2@latest
-```
-
-or from source:
+## Build the Silk Nodes version
 
 ```bash
-git clone https://github.com/01builders/cosmprund
+git clone --branch epix-prune4 https://github.com/Silk-Nodes/cosmprund.git
 cd cosmprund
-make build   # binary in build/cosmprund
+go mod verify
+make test
+make prune4
+./build/cosmprund-epix-prune4 --version
 ```
 
-## Usage
+The Linux AMD64 test build uses Go 1.26.10, CGO and GCC. `make build` also builds the fork with version information from your checkout.
+
+## Epix offline example
+
+Run on a stopped, backed-up copy. Replace the example directory with the path to that copy. The first pass retains 100 block bodies and 100 application versions. The evidence window is independent of those two settings.
+
+```bash
+./build/cosmprund-epix-prune4 prune /path/to/copy/data \
+  --blocks=100 --versions=100 --workers=1 --compact=true \
+  --prune-consensus-state=false --prune-expired-extended-commits \
+  --prune-expired-headers --prune-expired-consensus-history
+```
+
+Each run reads the block and time limits from consensus state. A locally verified header establishes the time cutoff. Only records older than **both** limits and below the retained blockstore base qualify. A header without a matching commit, a malformed record or an unproven expiry is preserved. The header and consensus sweeps also retain one predecessor.
+
+The consensus sweep checks validator sets through the next two heights and parameters through the next height. It preserves the full records needed to resolve checkpoint and change references. It leaves the current state, ABCI responses and unrelated keys intact. Missing required history stops preflight. Omit `--prune-expired-consensus-history` to preserve all consensus history.
+
+For a sparse blockstore, pass a CometBFT header JSON object from `.result.header` with `--extended-commit-anchor`. The pruner authenticates its hash against local metadata or an extended commit. The optional fallback uses locally retained headers. An unavailable time boundary can delay cleanup. Current application state and the size of signatures and validator sets can vary even with a bounded history window.
+
+## General usage
 
 ```bash
 sudo systemctl stop cosmovisor
-cosmprund prune ~/.gaiad/data --blocks 100 --versions 100
+./build/cosmprund-epix-prune4 prune ~/.gaiad/data --blocks 100 --versions 100
 ```
 
 The argument is the node's `data` directory, containing `application.db`,
@@ -59,6 +76,12 @@ The argument is the node's `data` directory, containing `application.db`,
 | `--backend` | `auto` | `auto`, `goleveldb`, `pebbledb` or `rocksdb` |
 | `--cosmos-sdk` | true | Prune application state; set `false` for non Cosmos SDK chains |
 | `--tendermint` | true | Prune CometBFT/Tendermint blocks and state |
+| `--prune-consensus-state` | true | Native CometBFT state pruning. Set to `false` for the Epix history sweeps. |
+| `--prune-expired-extended-commits` | false | Revisit expired extended commits below the blockstore base. |
+| `--extended-commit-anchor` | empty | Optional historical header JSON file. |
+| `--optional-extended-commit-anchor` | false | Fall back to local headers if the supplied header is unavailable or fails authentication. |
+| `--prune-expired-headers` | false | Revisit matched header and commit pairs. Requires the extended-commit sweep. |
+| `--prune-expired-consensus-history` | false | Revisit expired validator and consensus parameter records. Requires the header sweep. |
 | `--compact` | true | Compact databases afterwards to reclaim disk space |
 | `--workers` | 4 | Application stores pruned concurrently |
 
