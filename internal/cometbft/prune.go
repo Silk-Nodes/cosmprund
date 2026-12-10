@@ -22,10 +22,23 @@ type Result struct {
 	Height  int64
 }
 
-// Prune keeps the last keep blocks (and their consensus state). It mirrors
-// what a node does for min-retain-blocks: headers and commits that may still be
-// needed as evidence are preserved by CometBFT itself.
+// Options controls optional consensus-state deletion. The zero value preserves
+// the original pruning behavior.
+type Options struct {
+	KeepConsensusState bool
+}
+
+// Prune keeps the last keep blocks (and their consensus state). It uses
+// CometBFT's block-pruning routine, which preserves headers and commits that
+// may still be needed as evidence.
 func Prune(blockDB, stateDB dbm.DB, keep int64, logger *slog.Logger) (Result, error) {
+	return PruneWithOptions(blockDB, stateDB, keep, Options{}, logger)
+}
+
+// PruneWithOptions can preserve all consensus-state keys when the source
+// snapshot lacks historical validator metadata required by PruneStates.
+// Block pruning and CometBFT's evidence retention rules remain unchanged.
+func PruneWithOptions(blockDB, stateDB dbm.DB, keep int64, opts Options, logger *slog.Logger) (Result, error) {
 	if keep < 1 {
 		return Result{}, fmt.Errorf("blocks to keep must be at least 1, got %d", keep)
 	}
@@ -35,7 +48,6 @@ func Prune(blockDB, stateDB dbm.DB, keep int64, logger *slog.Logger) (Result, er
 	}
 
 	blockStore := store.NewBlockStore(cpdb.CometBFT{DB: blockDB})
-	stateStore := sm.NewStore(cpdb.CometBFT{DB: stateDB}, sm.StoreOptions{})
 
 	res := Result{OldBase: blockStore.Base(), Height: blockStore.Height()}
 	res.NewBase = res.OldBase
@@ -57,9 +69,14 @@ func Prune(blockDB, stateDB dbm.DB, keep int64, logger *slog.Logger) (Result, er
 	res.Pruned = pruned
 	res.NewBase = blockStore.Base()
 
-	logger.Info("pruning state store", "from", res.OldBase, "to", retain)
-	if err := stateStore.PruneStates(res.OldBase, retain, evidenceHeight); err != nil {
-		return res, fmt.Errorf("prune states: %w", err)
+	if opts.KeepConsensusState {
+		logger.Info("keeping consensus state unchanged", "from", res.OldBase, "to", retain)
+	} else {
+		stateStore := sm.NewStore(cpdb.CometBFT{DB: stateDB}, sm.StoreOptions{})
+		logger.Info("pruning state store", "from", res.OldBase, "to", retain)
+		if err := stateStore.PruneStates(res.OldBase, retain, evidenceHeight); err != nil {
+			return res, fmt.Errorf("prune states: %w", err)
+		}
 	}
 	return res, nil
 }

@@ -78,6 +78,9 @@ func run(ctx context.Context, db dbm.DB, opts Options, apply bool) ([]StoreResul
 	}
 
 	toVersion := latest - opts.KeepVersions
+	if _, err := earliestVersion(db, latest); err != nil {
+		return nil, err
+	}
 	if apply {
 		opts.Logger.Info("pruning application state", "latest", latest, "keep", opts.KeepVersions, "stores", len(ci.StoreInfos))
 	}
@@ -100,6 +103,23 @@ func run(ctx context.Context, db dbm.DB, opts Options, apply bool) ([]StoreResul
 	}
 	if err := g.Wait(); err != nil {
 		return nil, err
+	}
+	if apply && toVersion >= 1 {
+		// A legacy store may be deliberately skipped when its migration root
+		// is inside the keep window. Do not discard its historical metadata.
+		for _, res := range results {
+			if res.PrunedTo != toVersion && res.Skipped != "no persisted versions" {
+				return results, nil
+			}
+		}
+		deleted, err := pruneCommitInfo(ctx, db, toVersion)
+		if err != nil {
+			return nil, fmt.Errorf("prune commit info: %w", err)
+		}
+		if err := advanceEarliestVersion(db, latest, toVersion+1); err != nil {
+			return nil, err
+		}
+		opts.Logger.Info("finished pruning commit info", "deleted", deleted, "to", toVersion)
 	}
 	return results, nil
 }

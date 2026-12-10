@@ -34,7 +34,7 @@ func writeNode(t *testing.T, appBackend, cometBackend cpdb.Backend) string {
 func defaultFlags() pruneFlags {
 	return pruneFlags{
 		blocks: 5, versions: 5, backend: "auto",
-		cosmosSDK: true, cometBFT: true, compact: true, workers: 2,
+		cosmosSDK: true, cometBFT: true, pruneConsensusState: true, compact: true, workers: 2,
 	}
 }
 

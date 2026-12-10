@@ -20,13 +20,14 @@ import (
 const maxKeep = 1 << 62
 
 type pruneFlags struct {
-	blocks    uint64
-	versions  uint64
-	backend   string
-	cosmosSDK bool
-	cometBFT  bool
-	compact   bool
-	workers   int
+	blocks              uint64
+	versions            uint64
+	backend             string
+	cosmosSDK           bool
+	cometBFT            bool
+	pruneConsensusState bool
+	compact             bool
+	workers             int
 }
 
 func pruneCmd() *cobra.Command {
@@ -46,6 +47,7 @@ func pruneCmd() *cobra.Command {
 	fs.StringVar(&f.backend, "backend", string(cpdb.BackendAuto), "database backend: auto, goleveldb, pebbledb or rocksdb")
 	fs.BoolVar(&f.cosmosSDK, "cosmos-sdk", true, "prune application state (set false for non Cosmos SDK chains)")
 	fs.BoolVar(&f.cometBFT, "tendermint", true, "prune CometBFT/Tendermint blocks and state")
+	fs.BoolVar(&f.pruneConsensusState, "prune-consensus-state", true, "prune consensus-state history; set false to retain all state keys while still pruning blocks")
 	fs.BoolVar(&f.compact, "compact", true, "compact databases after pruning to reclaim disk space")
 	fs.IntVar(&f.workers, "workers", 4, "number of application stores pruned concurrently")
 	return cmd
@@ -149,7 +151,7 @@ func (n *node) open(dataDir string, backend cpdb.Backend, f pruneFlags, logger *
 }
 
 func pruneCometBFT(blockDB, stateDB dbm.DB, f pruneFlags, logger *slog.Logger) error {
-	res, err := cometbft.Prune(blockDB, stateDB, int64(f.blocks), logger)
+	res, err := cometbft.PruneWithOptions(blockDB, stateDB, int64(f.blocks), cometbft.Options{KeepConsensusState: !f.pruneConsensusState}, logger)
 	if err != nil {
 		return err
 	}
