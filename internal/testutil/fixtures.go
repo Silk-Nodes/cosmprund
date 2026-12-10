@@ -117,6 +117,7 @@ func WriteChain(t testing.TB, blockDB, stateDB dbm.DB, height int64, expireEvide
 	for h := int64(1); h <= height; h++ {
 		block := types.MakeBlock(h, nil, lastCommit, nil)
 		block.ChainID = ChainID
+		block.ValidatorsHash = state.Validators.Hash()
 		block.Time = genesisTime.Add(time.Duration(h) * time.Hour)
 		block.ProposerAddress = pub.Address()
 		parts, err := block.MakePartSet(types.BlockPartSizeBytes)
