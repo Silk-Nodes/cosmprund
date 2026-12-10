@@ -25,8 +25,11 @@ var ErrUnverifiedAnchor = errors.New("unverified external header")
 // Only heights strictly below Before pass both evidence age limits. Apply also
 // caps deletions at the post-prune blockstore base.
 type ExtendedCommitPlan struct {
-	Before int64
-	Anchor int64
+	Before  int64
+	Anchor  int64
+	ChainID string
+	Base    int64
+	Height  int64
 }
 
 // PlanExtendedCommits trusts the stopped node's blockstore and consensus state.
@@ -82,6 +85,9 @@ func PlanExtendedCommits(ctx context.Context, blocks, states dbm.DB, headerJSON 
 		plan.Anchor = max(plan.Anchor, local)
 	}
 	plan.Before = min(plan.Anchor, heightLimit)
+	plan.ChainID = state.ChainID
+	plan.Base = store.Base()
+	plan.Height = height
 	return plan, nil
 }
 

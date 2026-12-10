@@ -27,6 +27,8 @@ type pruneFlags struct {
 	cometBFT                     bool
 	pruneConsensusState          bool
 	pruneExpiredExtendedCommits  bool
+	pruneExpiredHeaders          bool
+	pruneExpiredHistory          bool
 	extendedCommitAnchor         string
 	optionalExtendedCommitAnchor bool
 	compact                      bool
@@ -50,7 +52,9 @@ func pruneCmd() *cobra.Command {
 	fs.StringVar(&f.backend, "backend", string(cpdb.BackendAuto), "database backend: auto, goleveldb, pebbledb or rocksdb")
 	fs.BoolVar(&f.cosmosSDK, "cosmos-sdk", true, "prune application state (set false for non Cosmos SDK chains)")
 	fs.BoolVar(&f.cometBFT, "tendermint", true, "prune CometBFT/Tendermint blocks and state")
-	fs.BoolVar(&f.pruneConsensusState, "prune-consensus-state", true, "prune consensus-state history; set false to retain all state keys while still pruning blocks")
+	fs.BoolVar(&f.pruneConsensusState, "prune-consensus-state", true, "use native CometBFT state pruning; disable for the separate evidence-aware history sweep")
+	fs.BoolVar(&f.pruneExpiredHeaders, "prune-expired-headers", false, "revisit expired header and commit pairs below the blockstore base")
+	fs.BoolVar(&f.pruneExpiredHistory, "prune-expired-consensus-history", false, "prune expired validator and parameter history while preserving lookups and checkpoints")
 	fs.BoolVar(&f.pruneExpiredExtendedCommits, "prune-expired-extended-commits", false, "sweep expired extended commits below the blockstore base using verified header times")
 	fs.StringVar(&f.extendedCommitAnchor, "extended-commit-anchor", "", "optional RPC header JSON file to authenticate against this blockstore")
 	fs.BoolVar(&f.optionalExtendedCommitAnchor, "optional-extended-commit-anchor", false, "ignore an unavailable or unauthenticated external header and use verified local headers")
@@ -75,6 +79,15 @@ func runPrune(ctx context.Context, dataDir string, f pruneFlags) error {
 	}
 	if f.pruneExpiredExtendedCommits && !f.cometBFT {
 		return errors.New("--prune-expired-extended-commits requires --tendermint=true")
+	}
+	if f.pruneExpiredHeaders && !f.pruneExpiredExtendedCommits {
+		return errors.New("--prune-expired-headers requires --prune-expired-extended-commits")
+	}
+	if f.pruneExpiredHistory && !f.pruneExpiredHeaders {
+		return errors.New("--prune-expired-consensus-history requires --prune-expired-headers")
+	}
+	if f.pruneExpiredHeaders && f.pruneConsensusState {
+		return errors.New("--prune-expired-headers requires --prune-consensus-state=false to avoid independent native state deletion")
 	}
 	if f.blocks < 1 || f.blocks > maxKeep || f.versions < 1 || f.versions > maxKeep {
 		return fmt.Errorf("--blocks and --versions must be between 1 and %d", uint64(maxKeep))
@@ -120,6 +133,7 @@ func pruneNode(ctx context.Context, dataDir string, backend cpdb.Backend, f prun
 	// Validate everything before deleting anything, so an unsupported store
 	// does not leave the node half pruned.
 	var ecPlan cometbft.ExtendedCommitPlan
+	var history cometbft.ConsensusHistoryPlan
 	if f.pruneExpiredExtendedCommits {
 		var header []byte
 		if f.extendedCommitAnchor != "" {
@@ -140,6 +154,15 @@ func pruneNode(ctx context.Context, dataDir string, backend cpdb.Backend, f prun
 		if err != nil {
 			return fmt.Errorf("check extended commit expiry: %w", err)
 		}
+		if f.pruneExpiredHistory {
+			// PruneBlocks can only advance the base. Validate references before
+			// either the application or blockstore writes its first batch.
+			newBase := max(ecPlan.Base, ecPlan.Height-int64(f.blocks)+1)
+			history, err = cometbft.PlanConsensusHistory(ctx, n.state, min(ecPlan.Before, newBase))
+			if err != nil {
+				return fmt.Errorf("check retained consensus history: %w", err)
+			}
+		}
 	} else if n.blocks != nil {
 		if err := cometbft.Check(n.blocks, n.state); err != nil {
 			return err
@@ -154,7 +177,7 @@ func pruneNode(ctx context.Context, dataDir string, backend cpdb.Backend, f prun
 	// The databases are independent, so prune them concurrently.
 	g, gctx := errgroup.WithContext(ctx)
 	if n.blocks != nil {
-		g.Go(func() error { return pruneCometBFT(gctx, n.blocks, n.state, f, ecPlan, cmtLogger) })
+		g.Go(func() error { return pruneCometBFT(gctx, n.blocks, n.state, f, ecPlan, history, cmtLogger) })
 	}
 	if n.app != nil {
 		g.Go(func() error { return pruneApp(gctx, n.app, appOpts, f.compact) })
@@ -186,12 +209,15 @@ func (n *node) open(dataDir string, backend cpdb.Backend, f pruneFlags, logger *
 	return nil
 }
 
-func pruneCometBFT(ctx context.Context, blockDB, stateDB dbm.DB, f pruneFlags, ecPlan cometbft.ExtendedCommitPlan, logger *slog.Logger) error {
+func pruneCometBFT(ctx context.Context, blockDB, stateDB dbm.DB, f pruneFlags, ecPlan cometbft.ExtendedCommitPlan, history cometbft.ConsensusHistoryPlan, logger *slog.Logger) error {
 	res, err := cometbft.PruneWithOptions(blockDB, stateDB, int64(f.blocks), cometbft.Options{KeepConsensusState: !f.pruneConsensusState}, logger)
 	if err != nil {
 		return err
 	}
 	logger.Info("pruned blocks", "pruned", res.Pruned, "base", res.NewBase, "height", res.Height)
+	if f.pruneExpiredHeaders && (res.Height != ecPlan.Height || res.NewBase != max(ecPlan.Base, ecPlan.Height-int64(f.blocks)+1)) {
+		return errors.New("blockstore height or base disagrees with the validated history plan")
+	}
 
 	var expired int64
 	if f.pruneExpiredExtendedCommits {
@@ -202,6 +228,21 @@ func pruneCometBFT(ctx context.Context, blockDB, stateDB dbm.DB, f pruneFlags, e
 		}
 		logger.Info("swept expired extended commits", "time_anchor_height", ecPlan.Anchor, "before_height", min(ecPlan.Before, res.NewBase), "deleted", expired, "malformed_preserved", malformed)
 	}
+	if f.pruneExpiredHeaders {
+		before := min(ecPlan.Before, res.NewBase)
+		pairs, skipped, err := cometbft.PruneExpiredHeaderPairs(ctx, blockDB, before, ecPlan.ChainID)
+		if err != nil {
+			return fmt.Errorf("prune expired headers and commits: %w", err)
+		}
+		logger.Info("swept expired header and commit pairs", "before_height", before, "pairs_deleted", pairs, "skipped", skipped)
+	}
+	if f.pruneExpiredHistory {
+		validators, params, err := history.Apply(ctx, stateDB)
+		if err != nil {
+			return fmt.Errorf("prune expired consensus history: %w", err)
+		}
+		logger.Info("swept expired consensus history", "validators_deleted", validators, "params_deleted", params)
+	}
 	// An interrupted previous sweep may already have persisted every deletion,
 	// leaving compaction pending even when this run removes no further keys.
 	if !f.compact || (res.Pruned == 0 && !f.pruneExpiredExtendedCommits) {
@@ -211,7 +252,7 @@ func pruneCometBFT(ctx context.Context, blockDB, stateDB dbm.DB, f pruneFlags, e
 	if err := cpdb.Compact(blockDB); err != nil {
 		return fmt.Errorf("compact block store: %w", err)
 	}
-	if res.Pruned == 0 {
+	if res.Pruned == 0 && !f.pruneExpiredHistory {
 		return nil
 	}
 	logger.Info("compacting state store")
